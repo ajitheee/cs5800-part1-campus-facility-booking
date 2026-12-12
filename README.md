@@ -136,9 +136,15 @@ sequenceDiagram
 
 For cancellation, the adapter extracts the booking ID and calls the facade. The cancellation command loads the reservation, creates the cancelled value, and saves it before publishing the event. The HTTP adapter serializes that result using the same response mapping as creation and listing.
 
-## AI-assisted development instructions
+## Development process and AI assistance
 
-The user asked to build Part 1 in IntelliJ, apply at least seven patterns, run the code, add unit and acceptance tests, correct errors, and save the project locally. Implementation instructions applied during this pass were to extend the supplied starter and keep the single-process HTTP design, replace hardcoded JDK selection with Java 21 release compatibility, move JSON and routing concerns into the HTTP adapter, and test booking rules and the HTTP lifecycle through separate suites.
+I directed the project requirements and reviewed the browser demos. I refined the reservation policy so the three-hour daily limit applies only to the Library Study Room, and asked for the form to offer durations within the student's remaining allowance. AI helped implement and debug the Java application, browser interface, tests, and documentation.
+
+Examples of my development requests, paraphrased:
+
+- Build and run the campus booking monolith with at least seven design patterns, unit tests, and acceptance tests.
+- Check every booking control, stress-test simultaneous requests, and investigate overlapping date fields at smaller screen widths.
+- Apply the three-hour daily cap only to the library study room and limit the duration options before submission.
 
 ## Part 1 recording outline
 
