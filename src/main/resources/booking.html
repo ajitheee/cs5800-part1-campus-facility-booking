@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campus Facility Booking System</title>
+<style>
+[hidden]{display:none!important}
+:root{font-family:"Segoe UI",sans-serif;color:#143028;background:#f3f5ef}
+*{box-sizing:border-box}body{margin:0}main{width:min(1120px,92%);margin:0 auto 4rem}
+header{background:#133b30;color:white;padding:2.4rem max(4%,calc((100% - 1120px)/2));border-bottom:5px solid #bce186}
+h1{font-size:clamp(1.9rem,4.6vw,3.1rem);letter-spacing:-.045em;line-height:1.04;margin:.35rem 0}.subtitle{color:#d4e7dc;margin:.9rem 0 0}
+h2{font-size:1.25rem;margin:0 0 .9rem}.section{margin-top:1.8rem}.facilities,.workspace{display:grid;gap:1rem}.facilities{grid-template-columns:repeat(auto-fit,minmax(195px,1fr))}
+.workspace{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);align-items:start}
+.card{background:#fff;border:1px solid #d5dfd5;border-radius:14px;padding:1.25rem;text-align:left}
+button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #528e5b;outline-offset:2px}
+.facility{color:inherit;display:grid;gap:.4rem}.facility[aria-pressed=true]{border-color:#3e7750;background:#f4faeb;box-shadow:inset 0 0 0 1px #3e7750}
+.meta{font-size:.85rem;color:#4c6259}.status{color:#315a43;font-size:.85rem;font-weight:600}label{display:grid;gap:.3rem;font-size:.89rem;font-weight:600}input,select{width:100%;min-width:0;padding:.55rem;border:1px solid #aebfb4;border-radius:6px;background:white;color:inherit}
+form,.grid{display:grid;gap:.75rem}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}.primary{background:#20583e;color:white;border:0;border-radius:7px;padding:.7rem 1rem;font-weight:650}.primary:disabled{opacity:.6}
+#message{margin:.65rem 0 0;min-height:1.3em;color:#315a43}#message[data-error=true]{color:#9c302a}
+ul{padding:0;margin:0;list-style:none}li{border-top:1px solid #e0e8df;padding:.8rem 0;display:flex;justify-content:space-between;gap:.7rem;overflow-wrap:anywhere}li p{margin:.25rem 0}.cancel{align-self:center;border:1px solid #aebfb4;background:white;color:#143028;border-radius:6px;padding:.35rem .6rem}
+@media(max-width:680px){.workspace{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>Campus Facility Booking System</h1><p class="subtitle">Browse campus spaces, reserve a time, and manage your bookings.</p></header>
+<main>
+<section class="section" aria-labelledby="spaces-heading"><h2 id="spaces-heading">Facilities</h2><div class="facilities" id="facilities">Loading facilities…</div></section>
+<div class="workspace section">
+<section class="card"><h2>Reserve a facility</h2>
+<form id="reservation">
+<label>Facility<select id="facility" name="facilityId" required></select></label>
+<div class="grid"><label>Start<input type="datetime-local" name="start" required></label><label id="end-field">End<input type="datetime-local" name="end" required></label><label id="library-duration" hidden>Duration<select name="duration" required disabled></select></label></div>
+<div class="meta">Campus local time · 8:00 AM to 10:00 PM</div>
+<div class="meta" id="library-note" hidden>Library Study Room limit: 3 hours per student per day.</div>
+<label>User ID<input name="userId" value="student-100" required maxlength="80"></label>
+<label>Purpose<input name="purpose" placeholder="Study group" required maxlength="200"></label>
+<button class="primary" type="submit" disabled>Reserve facility</button>
+</form><p id="message" role="status"></p></section>
+<section class="card"><h2>Booking schedule</h2><p class="meta" id="schedule-note">Loading bookings…</p><ul id="bookings"></ul></section>
+</div>
+</main>
+<script>
+const form = document.querySelector('#reservation');
+const select = document.querySelector('#facility');
+const facilityCards = document.querySelector('#facilities');
+const list = document.querySelector('#bookings');
+const scheduleNote = document.querySelector('#schedule-note');
+const message = document.querySelector('#message');
+const submit = form.querySelector('button');
+let names = new Map();
+const libraryId = 'LIB-101';
+const duration = form.elements.duration;
+let bookings = null;
+let submitting = false;
+
+function localMillis(value) {
+  return Date.parse(value + 'Z');
+}
+function updateDuration() {
+  const library = select.value === libraryId;
+  document.querySelector('#library-duration').hidden = !library;
+  document.querySelector('#library-note').hidden = !library;
+  document.querySelector('#end-field').hidden = library;
+  duration.disabled = !library;
+  form.elements.end.disabled = library;
+
+  if (library) {
+    const start = form.elements.start.value;
+    const day = start.slice(0, 10);
+    const student = form.elements.userId.value.trim().toLowerCase();
+    const used = (bookings || []).filter(booking =>
+      booking.facilityId === libraryId && booking.status === 'CONFIRMED' &&
+      booking.userId.trim().toLowerCase() === student && booking.start.startsWith(day + 'T')
+    ).reduce((total, booking) => total + localMillis(booking.end) - localMillis(booking.start), 0);
+    const remaining = Math.max(0, Math.floor(180 - used / 60000));
+    const beforeClose = Math.floor((localMillis(day + 'T22:00') - localMillis(start)) / 60000);
+    const choices = [];
+    if (bookings && student && start && start.slice(11) >= '08:00') {
+      const max = Math.min(remaining, beforeClose);
+      for (let minutes = 30; minutes < max; minutes += 30) choices.push(minutes);
+      if (max > 0) choices.push(max);
+    }
+    const previous = Number(duration.value);
+    duration.replaceChildren(...choices.map(minutes => {
+      const hours = Math.floor(minutes / 60);
+      const rest = minutes % 60;
+      const label = [hours && hours + (hours === 1 ? ' hour' : ' hours'),
+        rest && rest + (rest === 1 ? ' minute' : ' minutes')].filter(Boolean).join(' ');
+      return new Option(label, minutes);
+    }));
+    if (choices.length) {
+      duration.value = choices.includes(previous) ? previous : (choices.includes(60) ? 60 : choices[0]);
+    } else {
+      let label = 'Choose a student ID and start time';
+      if (!bookings) label = 'Waiting for the booking schedule';
+      else if (student && start && remaining === 0) label = 'No library time remaining today';
+      else if (student && start) label = 'Choose a start during library hours';
+      duration.add(new Option(label, ''));
+    }
+  }
+  submit.disabled = submitting || !select.value || (library && !duration.value);
+}
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+function announce(value, error = false) {
+  message.textContent = value;
+  message.dataset.error = error;
+}
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || 'The request failed.');
+  return payload;
+}
+function updateSelection() {
+  for (const card of facilityCards.querySelectorAll('button')) {
+    card.setAttribute('aria-pressed', String(card.dataset.id === select.value));
+  }
+  updateDuration();
+}
+async function loadFacilities() {
+  const facilities = await request('/facilities');
+  names = new Map(facilities.map(room => [room.id, room.name]));
+  select.replaceChildren(...facilities.map(room => new Option(room.name, room.id)));
+  facilityCards.replaceChildren(...facilities.map(room => {
+    const card = element('button', '', 'card facility');
+    card.type = 'button';
+    card.dataset.id = room.id;
+    card.append(element('strong', room.name), element('span', room.id + ' · Seats ' + room.capacity, 'meta'));
+    card.addEventListener('click', () => {
+      select.value = room.id;
+      updateSelection();
+    });
+    return card;
+  }));
+  updateSelection();
+}
+function formatTime(value) {
+  return new Date(value).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+}
+async function loadBookings() {
+  bookings = await request('/bookings');
+  updateDuration();
+  scheduleNote.textContent = bookings.length ? bookings.length + (bookings.length === 1 ? ' booking' : ' bookings') : 'No bookings yet.';
+  list.replaceChildren(...bookings.map(booking => {
+    const row = element('li', '');
+    const detail = element('div', '');
+    detail.append(
+      element('strong', names.get(booking.facilityId) || booking.facilityId),
+      element('p', formatTime(booking.start) + ' – ' + formatTime(booking.end), 'meta'),
+      element('p', booking.purpose + ' · ' + booking.userId, 'meta'),
+      element('span', booking.status === 'CONFIRMED' ? 'Confirmed' : 'Cancelled', 'status')
+    );
+    row.append(detail);
+    if (booking.status === 'CONFIRMED') {
+      const cancel = element('button', 'Cancel booking', 'cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', async () => {
+        cancel.disabled = true;
+        try {
+          await request('/bookings/' + encodeURIComponent(booking.id), {method:'DELETE'});
+          announce('Booking cancelled.');
+          await refreshSchedule();
+        } catch (error) {
+          announce(error.message, true);
+        } finally {
+          cancel.disabled = false;
+        }
+      });
+      row.append(cancel);
+    }
+    return row;
+  }));
+}
+async function refreshSchedule() {
+  try {
+    await loadBookings();
+  } catch {
+    scheduleNote.textContent = 'The schedule could not be loaded. Refresh the page to try again.';
+  }
+}
+select.addEventListener('change', updateSelection);
+form.elements.start.addEventListener('input', updateDuration);
+form.elements.userId.addEventListener('input', updateDuration);
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submit.disabled) return;
+  const data = Object.fromEntries(new FormData(form));
+  if (data.facilityId === libraryId) {
+    data.end = new Date(localMillis(data.start) + Number(data.duration) * 60000).toISOString().slice(0, 16);
+    delete data.duration;
+  }
+  submitting = true;
+  updateDuration();
+  try {
+    await request('/bookings', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data)});
+    announce('Booking confirmed.');
+    await refreshSchedule();
+  } catch (error) {
+    announce(error.message, true);
+    await refreshSchedule();
+  } finally {
+    submitting = false;
+    updateDuration();
+  }
+});
+const tomorrow = new Date();
+tomorrow.setDate(tomorrow.getDate() + 1);
+const day = [tomorrow.getFullYear(), tomorrow.getMonth() + 1, tomorrow.getDate()]
+  .map(value => String(value).padStart(2, '0')).join('-');
+form.elements.start.value = day + 'T10:00';
+form.elements.end.value = day + 'T11:00';
+loadFacilities().catch(() => {
+  facilityCards.textContent = 'Facilities could not be loaded. Refresh the page to try again.';
+}).then(refreshSchedule);
+</script>
+</body>
+</html>
